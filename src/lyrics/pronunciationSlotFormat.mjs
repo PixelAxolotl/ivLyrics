@@ -1,6 +1,6 @@
 // Bump when the unit split or the stored shape changes. Older records
 // then supply line-only pronunciation.
-export const VERSION = 1;
+export const VERSION = 2;
 
 const SPACE = /\s/u;
 const SOUND = /[\p{L}\p{N}]/u;
@@ -27,6 +27,13 @@ const classify = (grapheme) => {
 
 export const normalizeLine = (text) => String(text ?? "").replace(/\r\n?/gu, "\n").trim().normalize("NFC");
 
+// Inline reading annotations such as 切符[きりふ]: the bracketed part is
+// the author's reading hint, not sung text. Only brackets attached to a
+// preceding non-space character are annotations; standalone bracketed
+// lines like [verse] keep their units.
+const INLINE_READING_BRACKETS = /(?<=\S)\[[^\[\]\n]*\]/gu;
+export const stripInlineReadingAnnotation = (text) => String(text ?? "").replace(INLINE_READING_BRACKETS, "");
+
 /**
  * Sung units of one line, in order. Each unit is a substring of the line
  * ({ text, start, end } in UTF-16 offsets); gapBefore marks whitespace
@@ -36,11 +43,21 @@ export const normalizeLine = (text) => String(text ?? "").replace(/\r\n?/gu, "\n
  */
 export const splitUnits = (text) => {
 	const source = String(text ?? "");
+	// Annotation spans in UTF-16 offsets. Units skip them but keep the
+	// original offsets, so deriveSyllableParts slices the same raw lyric
+	// the timed syllables joined.
+	const annotated = [];
+	for (const bracket of source.matchAll(INLINE_READING_BRACKETS)) {
+		const from = bracket.index ?? 0;
+		annotated.push([from, from + bracket[0].length]);
+	}
 	const items = [];
 	let offset = 0;
 	for (const grapheme of splitGraphemes(source)) {
-		items.push({ grapheme, start: offset, end: offset + grapheme.length, kind: classify(grapheme) });
+		const start = offset;
 		offset += grapheme.length;
+		if (annotated.some(([from, to]) => start >= from && offset <= to)) continue;
+		items.push({ grapheme, start, end: offset, kind: classify(grapheme) });
 	}
 	const units = [];
 	let gap = false;
@@ -52,7 +69,10 @@ export const splitUnits = (text) => {
 			return;
 		}
 		if (item.kind === "punct") {
-			const free = last && !gap && !pending;
+			// Range extensions only cross contiguous text. A skipped
+			// annotation between units must not leak into either side.
+			const contiguous = Boolean(last) && last.end === item.start;
+			const free = last && !gap && !pending && contiguous;
 			if (free && WORD_JOINER.test(item.grapheme) && last.kind === "word" && !last.closed && items[index + 1]?.kind === "word") {
 				last.end = item.end;
 				return;
@@ -74,9 +94,14 @@ export const splitUnits = (text) => {
 			gap = false;
 			return;
 		}
-		if (item.kind === "word" && last?.kind === "word" && !last.closed && !gap && !pending) {
+		if (item.kind === "word" && last?.kind === "word" && !last.closed && !gap && !pending && last.end === item.start) {
 			last.end = item.end;
 			return;
+		}
+		if (pending && !gap && pending.end !== item.start) {
+			// An annotation gap separates the punctuation run: it stands alone.
+			units.push({ start: pending.start, end: pending.end, kind: "punct", gapBefore: pending.gapBefore });
+			pending = null;
 		}
 		if (pending && gap) {
 			// Punctuation standing between spaces is a unit of its own.

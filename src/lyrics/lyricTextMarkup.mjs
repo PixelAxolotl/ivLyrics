@@ -52,24 +52,15 @@ export function parseFuriganaMapping(processedText) {
     const plainTextBefore = beforeMatch.replace(/<[^>]+>/g, '');
     currentPos += plainTextBefore.length;
 
-    // Map each kanji to its reading
+    // Multiple kanji share one reading (e.g. 切符[きりふ]): keep the whole
+    // reading on the first kanji and leave the rest empty. Evenly slicing
+    // the reading fabricates per-kanji sounds and shifts later slots.
     if (kanjiSequence.length === 1) {
       furiganaMap.set(currentPos, reading);
     } else {
-      // Multiple kanji - split the reading
       const kanjiChars = Array.from(kanjiSequence);
-      const readingChars = Array.from(reading);
-      const charsPerKanji = Math.floor(readingChars.length / kanjiChars.length);
-
       kanjiChars.forEach((_, idx) => {
-        let kanjiReading;
-        if (idx === kanjiChars.length - 1) {
-          // Last kanji gets all remaining reading
-          kanjiReading = readingChars.slice(idx * charsPerKanji).join('');
-        } else {
-          kanjiReading = readingChars.slice(idx * charsPerKanji, (idx + 1) * charsPerKanji).join('');
-        }
-        furiganaMap.set(currentPos + idx, kanjiReading);
+        furiganaMap.set(currentPos + idx, idx === 0 ? reading : "");
       });
     }
 

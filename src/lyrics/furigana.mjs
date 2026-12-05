@@ -1,4 +1,76 @@
 // Furigana Converter Module for ivLyrics
+// Inline reading annotations such as 切符[きりふ]: the bracketed hint is
+// not sung text, so kuromoji must tokenize the base line without it.
+// Only brackets attached to a preceding non-space character count.
+const INLINE_READING_PAIR = /(\S+?)\[([^\[\]]+)\]/gu;
+const INLINE_READING_STRIP = /(?<=\S)\[[^\[\]]*\]/gu;
+const TRAILING_KANJI_RUN = /[\u4E00-\u9FAF\u3400-\u4DBF\u3005\u303B\u309D\u309E\u30FD\u30FE]+$/u;
+
+// Parse author readings with the occurrence index of the base in the
+// stripped line, so a repeated base overlays only the annotated occurrence
+// (e.g. 切符と切符[きっぷ] targets occurrence 1). Standalone brackets
+// such as [verse] have no attached base and are ignored.
+export function parseInlineReadingPairs(text) {
+	const display = String(text ?? "");
+	const baseText = display.replace(INLINE_READING_STRIP, "");
+	const pairs = [];
+	let removedBefore = 0;
+	for (const pair of display.matchAll(INLINE_READING_PAIR)) {
+		const attached = String(pair[1] ?? "");
+		const run = attached.match(TRAILING_KANJI_RUN)?.[0];
+		const reading = pair[2];
+		const bracketLength = pair[0].length - attached.length;
+		if (!run || !reading) {
+			removedBefore += Math.max(bracketLength, 0);
+			continue;
+		}
+		const baseStart = (pair.index ?? 0) + (attached.length - run.length) - removedBefore;
+		let occurrence = 0;
+		let from = 0;
+		let at;
+		while ((at = baseText.indexOf(run, from)) !== -1 && at < baseStart) {
+			occurrence += 1;
+			from = at + run.length;
+		}
+		pairs.push({ base: run, reading, occurrence });
+		removedBefore += Math.max(bracketLength, 0);
+	}
+	return pairs;
+}
+
+// Overlay author readings onto converted furigana by occurrence order.
+// Whole-base ruby only: multi-kanji readings are never split here. Sites
+// merged into a larger ruby group are left alone rather than split.
+export function applyInlineReadingOverlays(result, pairs) {
+	let output = String(result ?? "");
+	for (const entry of pairs ?? []) {
+		const base = entry?.base;
+		const reading = entry?.reading;
+		const occurrence = entry?.occurrence;
+		if (!base || !reading || !Number.isInteger(occurrence) || occurrence < 0) continue;
+		const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		const candidates = new RegExp(`<ruby>${escaped}<rt>[^<]*</rt></ruby>|${escaped}`, "g");
+		const groupSpans = [];
+		for (const group of output.matchAll(/<ruby>.*?<\/ruby>/g)) {
+			const start = group.index ?? 0;
+			groupSpans.push([start, start + group[0].length]);
+		}
+		let seen = 0;
+		for (const candidate of output.matchAll(candidates)) {
+			const at = candidate.index ?? 0;
+			const token = candidate[0];
+			if (!token.startsWith("<ruby>") && groupSpans.some(([from, to]) => at >= from && at < to)) continue;
+			if (seen !== occurrence) {
+				seen += 1;
+				continue;
+			}
+			output = `${output.slice(0, at)}<ruby>${base}<rt>${reading}</rt></ruby>${output.slice(at + token.length)}`;
+			break;
+		}
+	}
+	return output;
+}
+
 export function createFuriganaConverter(browser) {
   let kuromojiInstance = null;
   let isInitializing = false;
@@ -121,8 +193,13 @@ export function createFuriganaConverter(browser) {
     if (cached !== undefined) return cached;
     if (!kuromojiInstance || !containsKanji(text)) return text;
 
+    // Prefer the author's inline reading over the dictionary guess, and
+    // never let the annotation itself enter tokenization.
+    const inlineReadings = parseInlineReadingPairs(text);
+    const baseText = String(text).replace(INLINE_READING_STRIP, "");
+
     try {
-      const tokens = kuromojiInstance.tokenize(text);
+      const tokens = kuromojiInstance.tokenize(baseText || text);
       let result = "";
 
       for (const token of tokens) {
@@ -201,6 +278,10 @@ export function createFuriganaConverter(browser) {
           result += surface;
         }
       }
+
+      // The author's hint wins over the dictionary guess for the annotated
+      // occurrence only. Whole-base ruby: multi-kanji readings never split.
+      result = applyInlineReadingOverlays(result, inlineReadings);
 
       if (conversionCache.size >= MAX_CONVERSION_CACHE_SIZE) {
         const firstKey = conversionCache.keys().next().value;

@@ -5,7 +5,11 @@ export function createSyncCreatorDraftRecords({ getStructuredClone, getCodec }) 
   // v2 invalidates results generated before the pronunciation writing-system
   // selector and script validation were introduced.
   // v3 invalidates results generated before Chinese tone marks were required.
-  const CHARACTER_PRONUNCIATION_CACHE_VERSION = 3;
+  // v4 invalidates results generated before inline reading annotations
+  // stopped consuming character slots.
+  // v5 invalidates results generated before bracketed kana kept their own
+  // pronunciation slots (prior blank annotation slots are regenerated).
+  const CHARACTER_PRONUNCIATION_CACHE_VERSION = 5;
   const MAX_HISTORY_STATES = 40;
 
   const cloneValue = (value) => {

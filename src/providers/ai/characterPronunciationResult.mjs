@@ -192,13 +192,53 @@ export function characterPronunciationSlotError(lineIndex, got, expected, text) 
 }
 
 export function repairCharacterPronunciationSlots(text, rawArray) {
-    const sourceChars = Array.from(String(text ?? ''));
+    const display = String(text ?? '');
+    const sourceChars = Array.from(display);
     const expected = sourceChars.length;
     const coerced = (Array.isArray(rawArray) ? rawArray : [])
         .map(coerceCharacterPronunciationSlot);
     const got = coerced.length;
+    const stripped = display.replace(/(?<=\S)\[[^\[\]\n]*\]/gu, '');
+    const flagDelimiters = () => {
+        const codeUnitOffsets = [0];
+        for (const char of sourceChars) codeUnitOffsets.push(codeUnitOffsets[codeUnitOffsets.length - 1] + char.length);
+        const delimiters = new Array(sourceChars.length).fill(false);
+        for (const bracket of display.matchAll(/(?<=\S)\[[^\[\]\n]*\]/gu)) {
+            const start = bracket.index ?? 0;
+            const end = start + bracket[0].length;
+            for (let index = 0; index < sourceChars.length; index++) {
+                if (codeUnitOffsets[index] >= start && codeUnitOffsets[index] < end
+                    && (sourceChars[index] === '[' || sourceChars[index] === ']')) delimiters[index] = true;
+            }
+        }
+        return delimiters;
+    };
     if (got === expected) {
+        // Full-length answers keep the author reading on the kanji and
+        // repeat pronunciation beneath each visible kana inside the
+        // annotation (e.g. 現[みらい] answered with 7 slots). Only the
+        // delimiter characters ([ and ]) carry no sound, so empty only
+        // those before returning.
+        if (stripped !== display) {
+            const delimiters = flagDelimiters();
+            const slots = coerced.map((slot, index) => (delimiters[index] ? '' : slot));
+            if (slots.some((slot, index) => slot !== coerced[index])) {
+                return { slots, repaired: true, strategy: 'clear-inline-delimiters' };
+            }
+        }
         return { slots: coerced, repaired: false, strategy: 'exact' };
+    }
+
+    // Inline reading annotations such as 切符[きりふ] keep visible kana
+    // that each need a pronunciation slot. A base-count answer for the bare
+    // annotation (2 slots for 切符) has no slots for those kana, so
+    // expanding it with blanks would erase sung sounds (3 slots when a
+    // trailing character follows, as in 切符[きりふ]が, likewise omits the
+    // kana). Only brackets attached to a preceding
+    // non-space character count as annotations. Base-count answers are
+    // unrepairable and retryable.
+    if (stripped !== display && got === Array.from(stripped).length) {
+        return { slots: coerced, repaired: false, strategy: 'unrepairable', needsRetry: true };
     }
 
     // Common model mistake: whitespace slots omitted entirely.

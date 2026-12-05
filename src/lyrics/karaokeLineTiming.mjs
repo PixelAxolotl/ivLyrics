@@ -165,13 +165,11 @@ export function createKaraokeLineTiming({ splitKaraokeGraphemes, coalesceKaraoke
 			if (kanjiChars.length === 1) {
 				furiganaMap.set(currentPos, reading);
 			} else {
-				const readingChars = splitKaraokeGraphemes(reading, "ja");
-				const charsPerKanji = Math.max(1, Math.floor(readingChars.length / kanjiChars.length));
+				// One reading for the whole kanji sequence (e.g. 切符 = きりふ):
+				// keep it on the first glyph so later glyphs do not inherit a
+				// fabricated slice of it.
 				kanjiChars.forEach((_, idx) => {
-					const nextReading = idx === kanjiChars.length - 1
-						? readingChars.slice(idx * charsPerKanji).join("")
-						: readingChars.slice(idx * charsPerKanji, (idx + 1) * charsPerKanji).join("");
-					furiganaMap.set(currentPos + idx, nextReading);
+					furiganaMap.set(currentPos + idx, idx === 0 ? reading : "");
 				});
 			}
 

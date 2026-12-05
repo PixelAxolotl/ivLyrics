@@ -622,6 +622,7 @@ Return exactly ${lineCount} lines, each with the same number of | fields as its 
 - p must be an array of exactly n strings, one per input character a[index]. Count every entry of a, including spaces and punctuation; each gets its own p slot (use "" where it has no sound).
 - If n is 12, p must contain exactly 12 strings. An array with 11 or 13 strings is invalid even if the pronunciation sounds correct.
 - Use an empty string for characters with no separate pronunciation. Never omit array slots to shorten the array.
+- A bracket group attached to the previous character (e.g. 切符[きりふ]) is an inline reading annotation: return one slot per visible character, with the author reading on the base character and pronunciation repeated beneath each kana inside the brackets. Use empty-string slots only for the [ and ] delimiters so later characters stay aligned.
 - Each p[index] must be short and written in ${scriptRule.name}.
 - Self-check before responding: for every line, verify p.length === n. If not, recount a positions and fix the array before responding.`;
         const alignmentRules = isWordMode

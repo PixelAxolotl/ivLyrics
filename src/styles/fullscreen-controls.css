@@ -385,6 +385,11 @@
   height: 8px;
 }
 
+.fullscreen-progress-bar:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.92);
+  outline-offset: 5px;
+}
+
 /* Rounded clip for the fill. The fill is a full-width pill moved with
    translateX, so both visible ends stay round and the progress animation
    stays a compositor transform rather than a per-frame width layout. */

@@ -8,7 +8,7 @@ export function createFullscreenPlaybackControls({ react, spotify, translate, ge
     const pendingLibraryWrites = new Map();
 
     const ProgressBar = createFullscreenProgressBar({
-        react, getPlayer: () => spotify.Player, getPlaybackPosition, getDocument, timers,
+        react, getPlayer: () => spotify.Player, getPlaybackPosition, getDocument, timers, translate,
     });
 
     // Player Controls Component (개선된 UI/UX)

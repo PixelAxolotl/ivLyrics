@@ -157,74 +157,107 @@ export function convertParsedToUnsynced(lyrics, isBelow) {
     conver,
   };
 }
+const LRC_LINE_START = /^(?:\s*\[\d+:\d{1,2}(?:[.:,]\d+)?\])+/;
+const LRC_WORD_TIME = /<(\d+:\d{1,2}(?:[.:,]\d+)?)>/;
+const LRC_OPEN_END_FALLBACK_MS = 5000;
+
+function parseLrcTime(timestamp) {
+  const [minutes, seconds, fraction = "0"] = timestamp.split(/[.:,]/);
+  return Math.round(Number(minutes) * 60000 + (Number(seconds) + Number(`0.${fraction}`)) * 1000);
+}
+
+function readLrcOffset(lyrics) {
+  return Number(lyrics.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/im)?.[1]) || 0;
+}
+
+// Word times can sit before each word or after it. In both layouts, the text
+// between two times is sung between them. The last text can have no end time.
+function readLrcWords(content, lineStart) {
+  const words = [];
+  let start = lineStart;
+  content.split(LRC_WORD_TIME).forEach((part, index) => {
+    if (index % 2) {
+      const time = Math.max(start, parseLrcTime(part));
+      const last = words.at(-1);
+      if (last && last.endTime === null) last.endTime = time;
+      start = time;
+      return;
+    }
+    const last = words.at(-1);
+    const text = part.trimStart();
+    if (last) last.text += part.slice(0, part.length - text.length);
+    if (text) words.push({ text, startTime: start, endTime: null });
+  });
+  if (words.length) words.at(-1).text = words.at(-1).text.trimEnd();
+  return words;
+}
+
+function readLrcRows(line, offset) {
+  const lineStart = line.match(LRC_LINE_START)?.[0] || "";
+  const content = line.slice(lineStart.length).trim();
+  const text = content.split(LRC_WORD_TIME).filter((_part, index) => index % 2 === 0).join("").trim();
+  const row = { text: text || "♪", timestampOnly: !content };
+  const times = lineStart.match(/[\d.:,]+/g)?.map(parseLrcTime);
+  if (!times) return [{ ...row, startTime: null }];
+
+  const words = LRC_WORD_TIME.test(content) ? readLrcWords(content, times[0]) : [];
+  // One line can carry several timestamps when it is repeated in the song.
+  return times.map((time) => {
+    const shift = (value) => value === null ? null : Math.max(0, value + time - times[0] - offset);
+    return {
+      ...row,
+      startTime: shift(times[0]),
+      words: words.map((word) => ({ ...word, startTime: shift(word.startTime), endTime: shift(word.endTime) })),
+    };
+  });
+}
+
+function sortLrcRows(rows) {
+  let position = -1;
+  return rows
+    .map((row) => {
+      // Text without a timestamp stays below the line it follows in the file.
+      if (row.startTime !== null) position = row.startTime;
+      return { row, position };
+    })
+    .sort((left, right) => left.position - right.position)
+    .map(({ row }) => row);
+}
+
+function createKaraokeRow({ text, startTime, words }, nextStart, trackDuration) {
+  const syllables = words.length ? words : [{ text, startTime, endTime: null }];
+  const last = syllables.at(-1);
+  const openEnd = [nextStart, trackDuration].find((time) => time > last.startTime)
+    ?? last.startTime + LRC_OPEN_END_FALLBACK_MS;
+  const timed = syllables.map((syllable) => ({ ...syllable, endTime: syllable.endTime ?? openEnd }));
+  return { text, startTime, endTime: timed.at(-1).endTime, syllables: timed };
+}
+
 export function parseLocalLyrics(lyrics, readTrackDurationMs) {
+  const offset = readLrcOffset(lyrics);
   // Preprocess lyrics by removing [tags] and empty lines
-  const lines = lyrics
+  const rows = sortLrcRows(lyrics
+    .replace(/^\uFEFF/, "")
     .replaceAll(/\[[a-zA-Z]+:.+\]/g, "")
-    .trim()
-    .split("\n");
+    .split("\n")
+    .filter((line) => line.trim())
+    .flatMap((line) => readLrcRows(line, offset)));
 
-  const syncedTimestamp = /\[([0-9:.]+)\]/;
-  const karaokeTimestamp = /<([0-9:.]+)>/;
+  const unsynced = rows.map(({ text }) => ({ text }));
+  const timed = rows.filter((row) => row.startTime !== null);
+  if (!timed.length) return { synced: null, unsynced, karaoke: null };
 
-  const unsynced = [];
-
-  const isSynced = lines[0].match(syncedTimestamp);
-  const synced = isSynced ? [] : null;
-  // Keep provenance separate from the displayed note. A literal ♪ and a
-  // timestamp with no lyric look identical once the LRC has been parsed.
-  const localLrcTimestampOnly = isSynced ? { synced: [], unsynced: [] } : null;
-
-  const isKaraoke = lines[0].match(karaokeTimestamp);
-  const karaoke = isKaraoke ? [] : null;
-
-  function timestampToMs(timestamp) {
-    const [minutes, seconds] = timestamp.replace(/\[\]<>/, "").split(":");
-    return Number(minutes) * 60 * 1000 + Number(seconds) * 1000;
-  }
-
-  function parseKaraokeLine(line, startTime) {
-    let wordTime = timestampToMs(startTime);
-    const karaokeLine = [];
-    const karaoke = line.matchAll(/(\S+ ?)<([0-9:.]+)>/g);
-    for (const match of karaoke) {
-      const word = match[1];
-      const time = match[2];
-      karaokeLine.push({ word, time: timestampToMs(time) - wordTime });
-      wordTime = timestampToMs(time);
-    }
-    return karaokeLine;
-  }
-
-  for (const [i, line] of lines.entries()) {
-    const time = line.match(syncedTimestamp)?.[1];
-    let lyricContent = line.replace(syncedTimestamp, "").trim();
-    const timestampOnly = !lyricContent;
-    const lyric = lyricContent.replaceAll(/<([0-9:.]+)>/g, "").trim();
-
-    if (line.trim() !== "") {
-      if (isKaraoke) {
-        if (!lyricContent.endsWith(">")) {
-          // For some reason there are a variety of formats for karaoke lyrics, Wikipedia is also inconsisent in their examples
-          const endTime =
-            lines[i + 1]?.match(syncedTimestamp)?.[1] ||
-            formatTime(readTrackDurationMs());
-          lyricContent += `<${endTime}>`;
-        }
-        const karaokeLine = parseKaraokeLine(lyricContent, time);
-        karaoke.push({ text: karaokeLine, startTime: timestampToMs(time) });
-      }
-      if (isSynced && time) {
-        const startTime = timestampToMs(time);
-        if (timestampOnly && Number.isFinite(startTime)) {
-          localLrcTimestampOnly.synced.push(synced.length);
-          localLrcTimestampOnly.unsynced.push(unsynced.length);
-        }
-        synced.push({ text: lyric || "♪", startTime });
-      }
-      unsynced.push({ text: lyric || "♪" });
-    }
-  }
-
-  return { synced, unsynced, karaoke, ...(localLrcTimestampOnly && { localLrcTimestampOnly }) };
+  const timestampOnlyIndexes = (items) => items.flatMap((row, index) => row.timestampOnly ? [index] : []);
+  const isKaraoke = timed.some(({ words }) => words.length);
+  const trackDuration = isKaraoke ? readTrackDurationMs() : null;
+  return {
+    synced: timed.map(({ text, startTime }) => ({ text, startTime })),
+    unsynced,
+    karaoke: isKaraoke
+      ? timed.map((row, index) => createKaraokeRow(row, timed[index + 1]?.startTime, trackDuration))
+      : null,
+    // Keep provenance separate from the displayed note. A literal ♪ and a
+    // timestamp with no lyric look identical once the LRC has been parsed.
+    localLrcTimestampOnly: { synced: timestampOnlyIndexes(timed), unsynced: timestampOnlyIndexes(rows) },
+  };
 }

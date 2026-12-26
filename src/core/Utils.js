@@ -368,7 +368,7 @@ export function createPageUtils({
     formatLyricLineToCopy,
     convertParsedToLRC,
     convertParsedToUnsynced,
-    parseLocalLyrics: (text) => parseLocalLyrics(text, () => Number(Spicetify.Player.data.item.metadata.duration)),
+    parseLocalLyrics: (text, duration) => parseLocalLyrics(text, () => Number(duration ?? Spicetify.Player.data.item.metadata.duration)),
     processLyrics(lyrics) {
       return lyrics
         .replace(/　| /g, "") // Remove space

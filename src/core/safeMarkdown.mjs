@@ -77,8 +77,7 @@ function renderSafeMarkdownToHTML(markdown, options = {}, getBaseUrl) {
   const hrStyle = options.hrStyle || "";
   const headingStyles = options.headingStyles || {};
 
-  const renderLink = (url, label) => {
-    const safeLabel = escapeHtml(label ?? url ?? "");
+  const renderLink = (url, safeLabel) => {
     const safeUrl = sanitizeUrl(url);
     if (!safeUrl) return safeLabel;
     return `<a href="${escapeAttribute(safeUrl)}" target="_blank" rel="noopener noreferrer"${linkStyle}>${safeLabel}</a>`;
@@ -86,41 +85,35 @@ function renderSafeMarkdownToHTML(markdown, options = {}, getBaseUrl) {
 
   const renderInline = (text) => {
     const tokens = [];
-    const storeToken = (html) => {
-      const token = `\uE000${tokens.length}\uE001`;
-      tokens.push(html);
-      return token;
-    };
-
-    let source = String(text ?? "");
-
-    source = source.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => {
-      const safeSrc = sanitizeUrl(src);
-      if (!safeSrc) {
-        return storeToken(alt ? escapeHtml(alt) : "");
-      }
-      return storeToken(
-        `<img src="${escapeAttribute(safeSrc)}" alt="${escapeAttribute(alt)}" style="${escapeAttribute(imageStyle)}" loading="lazy" />`
-      );
-    });
-
-    source = source.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) =>
-      storeToken(renderLink(url, label))
-    );
-
-    source = source.replace(/`([^`]+)`/g, (_, code) =>
-      storeToken(`<code${codeStyle}>${escapeHtml(code)}</code>`)
-    );
-
-    let html = escapeHtml(source);
-    html = html
+    const storeToken = (markdown, html) => `\uE000${tokens.push({ markdown, html }) - 1}\uE001`;
+    const restoreTokens = (value, key) =>
+      value.replace(/\uE000(\d+)\uE001/g, (_, index) => tokens[Number(index)]?.[key] || "");
+    const formatText = (value) => restoreTokens(escapeHtml(value)
       .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
       .replace(/~~(.+?)~~/g, "<del>$1</del>")
-      .replace(/\n/g, "<br/>");
+      .replace(/\n/g, "<br/>"), "html");
+    // Addresses and image text go into attributes, so they need the original
+    // Markdown there and never the HTML of a stored token.
+    const readAddress = (target) => restoreTokens(target, "markdown").trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, "");
 
-    return html.replace(/\uE000(\d+)\uE001/g, (_, index) => tokens[Number(index)] || "");
+    // The markers are private to this function, so the source cannot contain them.
+    const source = String(text ?? "")
+      .replace(/[\uE000\uE001]/g, "")
+      .replace(/`([^`]+)`/g, (markdown, code) =>
+        storeToken(markdown, `<code${codeStyle}>${escapeHtml(code)}</code>`))
+      .replace(/!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))+)\)/g, (markdown, label, target) => {
+        const alt = restoreTokens(label, "markdown");
+        const safeSrc = sanitizeUrl(readAddress(target));
+        return storeToken(markdown, safeSrc
+          ? `<img src="${escapeAttribute(safeSrc)}" alt="${escapeAttribute(alt)}" style="${escapeAttribute(imageStyle)}" loading="lazy" />`
+          : escapeHtml(alt));
+      })
+      .replace(/\[([^\]]+)\]\(((?:[^()]|\([^()]*\))+)\)/g, (markdown, label, target) =>
+        storeToken(markdown, renderLink(readAddress(target), formatText(label))));
+
+    return formatText(source);
   };
 
   const renderCodeBlock = (code, lang) => {
@@ -184,6 +177,9 @@ function renderSafeMarkdownToHTML(markdown, options = {}, getBaseUrl) {
     return `<table><thead><tr>${headerHtml}</tr></thead><tbody>${rowHtml}</tbody></table>`;
   };
 
+  // An empty cell still takes up its column.
+  const readTableCells = (line) => line.trim().slice(1, -1).split("|").map((cell) => cell.trim());
+
   const lines = String(markdown ?? "").replace(/\r\n/g, "\n").split("\n");
   const html = [];
   let paragraph = [];
@@ -243,11 +239,11 @@ function renderSafeMarkdownToHTML(markdown, options = {}, getBaseUrl) {
     }
 
     if (options.allowTables && /^\|.+\|\s*$/.test(line) && /^\|[-| :]+\|\s*$/.test(lines[i + 1] || "")) {
-      const headers = line.split("|").map((cell) => cell.trim()).filter(Boolean);
+      const headers = readTableCells(line);
       const rows = [];
       i += 2;
       while (i < lines.length && /^\|.+\|\s*$/.test(lines[i])) {
-        rows.push(lines[i].split("|").map((cell) => cell.trim()).filter(Boolean));
+        rows.push(readTableCells(lines[i]));
         i += 1;
       }
       i -= 1;

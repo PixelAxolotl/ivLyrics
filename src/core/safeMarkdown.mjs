@@ -165,7 +165,9 @@ function renderSafeMarkdownToHTML(markdown, options = {}, getBaseUrl) {
       })
       .join("");
 
-    return `<${tag} style="${escapeAttribute(listStyle)}">${itemHtml}</${tag}>`;
+    // A quote or a blank line splits a list, so each part says where it goes on.
+    const start = isOrdered && items[0].number !== 1 ? ` start="${items[0].number}"` : "";
+    return `<${tag}${start} style="${escapeAttribute(listStyle)}">${itemHtml}</${tag}>`;
   };
 
   const renderYoutubeEmbed = (line) => {
@@ -295,16 +297,17 @@ function renderSafeMarkdownToHTML(markdown, options = {}, getBaseUrl) {
       continue;
     }
 
-    const orderedMatch = line.match(/^\s*\d+\.\s+(.+)$/);
+    const orderedMatch = line.match(/^\s*(\d+)\.\s+(.+)$/);
     if (orderedMatch) {
-      pushListItem("ordered", { text: orderedMatch[1] });
+      pushListItem("ordered", { text: orderedMatch[2], number: Number(orderedMatch[1]) });
       continue;
     }
 
-    const quoteMatch = line.match(/^>\s+(.+)$/);
+    const quoteMatch = line.match(/^\s*>(?:\s+(.*))?$/);
     if (quoteMatch) {
       flushParagraph();
       flushList();
+      if (!quoteMatch[1]) continue;
       html.push(`<blockquote${blockquoteStyle ? ` style="${escapeAttribute(blockquoteStyle)}"` : ""}>${renderInline(quoteMatch[1])}</blockquote>`);
       continue;
     }

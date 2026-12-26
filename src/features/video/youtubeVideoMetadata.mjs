@@ -1,13 +1,13 @@
 const YOUTUBE_ID_PATTERNS = [
-  /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
-  /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
-  /youtube\.com\/v\/([a-zA-Z0-9_-]{11})/,
+  /youtube\.com\/watch\?(?:[^\s#]*&)?v=([a-zA-Z0-9_-]{11})/,
+  /(?:youtu\.be|youtube\.com\/(?:embed|shorts|live|v))\/([a-zA-Z0-9_-]{11})/,
 ];
 
 /**
  * YouTube URL에서 Video ID 추출
  */
-export function extractYouTubeVideoId(url) {
+export function extractYouTubeVideoId(value) {
+  const url = value?.trim();
   if (!url) return null;
 
   // 이미 Video ID 형식인 경우 (11자리)

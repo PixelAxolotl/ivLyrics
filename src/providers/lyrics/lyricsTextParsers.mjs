@@ -450,6 +450,7 @@ function parseLrcTimestamp(minutes, seconds, fraction) {
 
 export function parseLrcLyrics(lrc, durationMs = 0) {
     const lines = String(lrc || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+    // A positive LRC offset means that the lyrics appear earlier.
     let offset = 0;
     const synced = [];
 
@@ -482,7 +483,7 @@ export function parseLrcLyrics(lrc, durationMs = 0) {
                     timestamps[index],
                     timestamps[index + 1],
                     timestamps[index + 2]
-                ) + offset),
+                ) - offset),
                 text
             });
         }

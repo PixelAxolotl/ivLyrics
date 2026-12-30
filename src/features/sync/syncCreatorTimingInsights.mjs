@@ -853,28 +853,11 @@ function useSyncCreatorTimingInsights({
 	const loopActive = loopEnabled && Boolean(loopRange) && mode !== 'record';
 	const rangeRef = useRef(loopRange);
 	rangeRef.current = loopRange;
-	const lastFollowedLineRef = useRef(loopLineIndex);
+	// A zoomed or scrolled window belongs to its line, so every new line starts fitted. A running loop keeps its range.
 	useEffect(() => {
-		if (mode !== 'preview' || loopEnabled) {
-			lastFollowedLineRef.current = loopLineIndex;
-			return;
-		}
-		if (lastFollowedLineRef.current === loopLineIndex) return;
-		lastFollowedLineRef.current = loopLineIndex;
-		const limit = Number(durationMs) > 0 ? Number(durationMs) : Infinity;
-		const lineSpan = model.byLine.get(loopLineIndex)?.span;
-		const anchorMs = lineSpan ? lineSpan.start * 1000 : autoRange?.start ?? null;
-		if (anchorMs === null) return;
-		setManualLoop((prev) => {
-			if (!prev || prev.trackUri !== trackUri) return null;
-			const currentSpan = Math.max(SYNC_LOOP_MIN_MS, Math.min(limit, prev.range.end - prev.range.start));
-			const leadIn = Math.min(SYNC_LOOP_PREROLL_MS, currentSpan * 0.2);
-			const targetStart = Math.max(0, Math.min(Number.isFinite(limit) ? Math.max(0, limit - currentSpan) : Infinity, anchorMs - leadIn));
-			const nextRange = { start: Math.round(targetStart), end: Math.round(Math.min(limit, targetStart + currentSpan)) };
-			rangeRef.current = nextRange;
-			return { lineIndex: loopLineIndex, trackUri, range: nextRange, followed: true };
-		});
-	}, [mode, loopEnabled, loopLineIndex, model, autoRange, durationMs, trackUri]);
+		if (loopEnabled) return;
+		setManualLoop((prev) => prev && prev.lineIndex !== loopLineIndex ? null : prev);
+	}, [loopEnabled, loopLineIndex]);
 	useEffect(() => {
 		if (mode !== 'preview' || loopEnabled) return undefined;
 		const timer = setInterval(() => {
@@ -885,6 +868,12 @@ function useSyncCreatorTimingInsights({
 			if (position === null) return;
 			const span = range.end - range.start;
 			if (!(span > 0)) return;
+			// Playback reached the line after an intro or a seek. A window with another width is the user's zoom.
+			if (manualLoop?.followed && autoRange && span === autoRange.end - autoRange.start && position >= autoRange.start && position < autoRange.end - 120) {
+				rangeRef.current = autoRange;
+				setManualLoop(null);
+				return;
+			}
 			if (position >= range.end - 120 || position < range.start - 200) {
 				const limit = Number(durationMs) > 0 ? Number(durationMs) : Infinity;
 				const leadIn = Math.min(SYNC_LOOP_PREROLL_MS, span * 0.15);
@@ -897,7 +886,7 @@ function useSyncCreatorTimingInsights({
 			}
 		}, 100);
 		return () => clearInterval(timer);
-	}, [mode, loopEnabled, getPlayer, durationMs, loopLineIndex, trackUri]);
+	}, [mode, loopEnabled, manualLoop, autoRange, getPlayer, durationMs, loopLineIndex, trackUri]);
 	const lastSeekAtRef = useRef(0);
 	const seekPlayer = useCallback((player, ms) => {
 		lastSeekAtRef.current = performance.now();
@@ -949,9 +938,9 @@ function useSyncCreatorTimingInsights({
 	const resetLoopRange = useCallback(() => setManualLoop(null), []);
 	const selectLine = useCallback((lineIndex) => {
 		if (!Number.isInteger(lineIndex) || lineIndex < 0) return;
-		setManualLoop((prev) => prev && prev.trackUri === trackUri ? { ...prev, lineIndex } : prev);
+		if (loopEnabled) setManualLoop((prev) => prev && prev.trackUri === trackUri ? { ...prev, lineIndex } : prev);
 		goToLine(lineIndex);
-	}, [goToLine, trackUri]);
+	}, [goToLine, loopEnabled, trackUri]);
 	// Preview "First line": keep previewing and send playback to the first sung word (playback-follow moves the line).
 	const rewindToFirstWord = useCallback(() => {
 		if (!canStartOperation()) return false;

@@ -100,6 +100,59 @@ test("a window the user set is still what the loop plays", (t) => {
 	assert.deepEqual(editor.render({ lineIndex: 1, mode: "idle" }).loop.range, { start: 17000, end: 18500 });
 });
 
+test("preview fits each new line, whatever the window showed before", (t) => {
+	const fitted = createEditor(t).render({ lineIndex: 1 }).loop.range;
+	const editor = createEditor(t);
+	editor.render({ lineIndex: 0 });
+	editor.playAt(14000);
+	editor.render({ lineIndex: 0 });
+	editor.playAt(16000);
+	editor.render({ lineIndex: 1 });
+	assert.deepEqual(editor.render({ lineIndex: 1 }).loop.range, fitted, "after playback scrolled the window");
+	editor.render({ lineIndex: 0 }).loop.setLoopRange(10000, 10800);
+	assert.deepEqual(editor.render({ lineIndex: 0 }).loop.range, { start: 10000, end: 10800 });
+	editor.render({ lineIndex: 1 });
+	assert.deepEqual(editor.render({ lineIndex: 1 }).loop.range, fitted, "after a manual zoom");
+});
+
+test("preview fits the first line when playback reaches it after an intro", (t) => {
+	const editor = createEditor(t);
+	const fitted = editor.render().loop.range;
+	editor.playAt(3000);
+	assert.equal(editor.render().loop.range.start < 3000, true, "the window shows the intro");
+	editor.playAt(fitted.start + 100);
+	assert.deepEqual(editor.render().loop.range, fitted);
+});
+
+test("preview keeps a manual zoom until the line changes", (t) => {
+	const editor = createEditor(t);
+	editor.render().loop.setLoopRange(9500, 10500);
+	editor.render();
+	editor.playAt(10600);
+	const { start, end } = editor.render().loop.range;
+	assert.equal(end - start, 1000);
+	editor.playAt(10700);
+	assert.deepEqual(editor.render().loop.range, { start, end });
+});
+
+test("a line picked in the timing panel is fitted, and so is the zoomed line on return", (t) => {
+	const editor = createEditor(t);
+	const first = editor.render({ mode: "idle" }).loop.range;
+	const second = editor.render({ lineIndex: 1, mode: "idle" }).loop.range;
+	editor.render({ mode: "idle" }).loop.setLoopRange(10000, 10800);
+	editor.render({ mode: "idle" }).selectLine(1);
+	assert.deepEqual(editor.render({ lineIndex: 1, mode: "idle" }).loop.range, second);
+	assert.deepEqual(editor.render({ mode: "idle" }).loop.range, first);
+});
+
+test("picking another line in the timing panel keeps a range that is looping", (t) => {
+	const editor = createEditor(t);
+	editor.render({ mode: "idle" }).loop.setLoopRange(10000, 19000);
+	editor.render({ mode: "idle" }).loop.toggleLoop();
+	editor.render({ mode: "idle" }).selectLine(1);
+	assert.deepEqual(editor.render({ lineIndex: 1, mode: "idle" }).loop.range, { start: 10000, end: 19000 });
+});
+
 test("a loop that reaches the end of the song restarts before the editor rewinds the song", (t) => {
 	const editor = createEditor(t, { durationMs: 20100 });
 	editor.position = 16000;
